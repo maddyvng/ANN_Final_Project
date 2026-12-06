@@ -1,0 +1,96 @@
+model,seed,metric,value
+Logistic Regression,42,roc_auc,0.9103356190734833
+Logistic Regression,42,pr_auc,0.6722024755970475
+Logistic Regression,42,threshold,0.55
+Logistic Regression,42,accuracy,0.880393227744402
+Logistic Regression,42,macro_f1,0.7924162019198664
+Logistic Regression,42,precision_nobuy,0.9485791610284168
+Logistic Regression,42,recall_nobuy,0.9074433656957929
+Logistic Regression,42,f1_nobuy,0.9275554085345683
+Logistic Regression,42,support_nobuy,1545
+Logistic Regression,42,precision_buy,0.5949008498583569
+Logistic Regression,42,recall_buy,0.7342657342657343
+Logistic Regression,42,f1_buy,0.6572769953051644
+Logistic Regression,42,support_buy,286
+Logistic Regression,42,tn,1402
+Logistic Regression,42,fp,143
+Logistic Regression,42,fn,76
+Logistic Regression,42,tp,210
+Logistic Regression,42,best_epoch,
+Logistic Regression,42,train_seconds,0.1
+XGBoost (GBDT),42,roc_auc,0.9387455586484713
+XGBoost (GBDT),42,pr_auc,0.7652983155694115
+XGBoost (GBDT),42,threshold,0.7200000000000002
+XGBoost (GBDT),42,accuracy,0.9033315128345166
+XGBoost (GBDT),42,macro_f1,0.8238333040706957
+XGBoost (GBDT),42,precision_nobuy,0.9511873350923483
+XGBoost (GBDT),42,recall_nobuy,0.9333333333333333
+XGBoost (GBDT),42,f1_nobuy,0.9421757595557008
+XGBoost (GBDT),42,support_nobuy,1545
+XGBoost (GBDT),42,precision_buy,0.6730158730158731
+XGBoost (GBDT),42,recall_buy,0.7412587412587412
+XGBoost (GBDT),42,f1_buy,0.7054908485856906
+XGBoost (GBDT),42,support_buy,286
+XGBoost (GBDT),42,tn,1442
+XGBoost (GBDT),42,fp,103
+XGBoost (GBDT),42,fn,74
+XGBoost (GBDT),42,tp,212
+XGBoost (GBDT),42,best_epoch,84
+XGBoost (GBDT),42,train_seconds,0.2
+MLP (64 -> 32),42,roc_auc,0.9256364994229073
+MLP (64 -> 32),42,pr_auc,0.7227298074937888
+MLP (64 -> 32),42,threshold,0.8
+MLP (64 -> 32),42,accuracy,0.9000546149645002
+MLP (64 -> 32),42,macro_f1,0.8133357325143435
+MLP (64 -> 32),42,precision_nobuy,0.9439374185136897
+MLP (64 -> 32),42,recall_nobuy,0.9372168284789644
+MLP (64 -> 32),42,f1_nobuy,0.9405651185449821
+MLP (64 -> 32),42,support_nobuy,1545
+MLP (64 -> 32),42,precision_buy,0.6734006734006734
+MLP (64 -> 32),42,recall_buy,0.6993006993006993
+MLP (64 -> 32),42,f1_buy,0.6861063464837049
+MLP (64 -> 32),42,support_buy,286
+MLP (64 -> 32),42,tn,1448
+MLP (64 -> 32),42,fp,97
+MLP (64 -> 32),42,fn,86
+MLP (64 -> 32),42,tp,200
+MLP (64 -> 32),42,best_epoch,34
+MLP (64 -> 32),42,train_seconds,4.4
+FT-Transformer,42,roc_auc,0.9340462126869894
+FT-Transformer,42,pr_auc,0.749424788894102
+FT-Transformer,42,threshold,0.79
+FT-Transformer,42,accuracy,0.900600764609503
+FT-Transformer,42,macro_f1,0.8135771666405603
+FT-Transformer,42,precision_nobuy,0.9433962264150944
+FT-Transformer,42,recall_nobuy,0.9385113268608414
+FT-Transformer,42,f1_nobuy,0.9409474367293965
+FT-Transformer,42,support_nobuy,1545
+FT-Transformer,42,precision_buy,0.6768707482993197
+FT-Transformer,42,recall_buy,0.6958041958041958
+FT-Transformer,42,f1_buy,0.6862068965517242
+FT-Transformer,42,support_buy,286
+FT-Transformer,42,tn,1450
+FT-Transformer,42,fp,95
+FT-Transformer,42,fn,87
+FT-Transformer,42,tp,199
+FT-Transformer,42,best_epoch,23
+FT-Transformer,42,train_seconds,221.5
+Autoencoder (unsupervised),42,roc_auc,0.6734243103175142
+Autoencoder (unsupervised),42,pr_auc,0.2999911768230544
+Autoencoder (unsupervised),42,threshold,0.03429327439516783
+Autoencoder (unsupervised),42,accuracy,0.6788640087383944
+Autoencoder (unsupervised),42,macro_f1,0.5688203462163227
+Autoencoder (unsupervised),42,precision_nobuy,0.8951279933938894
+Autoencoder (unsupervised),42,recall_nobuy,0.7016181229773463
+Autoencoder (unsupervised),42,f1_nobuy,0.7866473149492017
+Autoencoder (unsupervised),42,support_nobuy,1545
+Autoencoder (unsupervised),42,precision_buy,0.2564516129032258
+Autoencoder (unsupervised),42,recall_buy,0.5559440559440559
+Autoencoder (unsupervised),42,f1_buy,0.3509933774834437
+Autoencoder (unsupervised),42,support_buy,286
+Autoencoder (unsupervised),42,tn,1084
+Autoencoder (unsupervised),42,fp,461
+Autoencoder (unsupervised),42,fn,127
+Autoencoder (unsupervised),42,tp,159
+Autoencoder (unsupervised),42,best_epoch,150
+Autoencoder (unsupervised),42,train_seconds,7.4

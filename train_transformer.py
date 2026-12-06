@@ -36,43 +36,6 @@ BATCH_SIZE = 64
 MAX_EPOCHS = 150
 PATIENCE = 15
 
-# 1. load preprocessed splits
-raw = np.load("shoppers_preprocessed.npz", allow_pickle=True)
-y_train, y_val, y_test = raw["y_train"], raw["y_val"], raw["y_test"]
-cat_cardinalities = raw["cat_cardinalities"].tolist()
-
-# the numeric block is the leading slice of X; the one-hot tail is unused here
-n_numeric = len(NUMERIC_FEATURES)
-num_train = raw["X_train"][:, :n_numeric]
-num_val = raw["X_val"][:, :n_numeric]
-num_test = raw["X_test"][:, :n_numeric]
-
-cat_train = raw["cat_codes_train"]
-cat_val = raw["cat_codes_val"]
-cat_test = raw["cat_codes_test"]
-
-token_names = list(NUMERIC_FEATURES) + list(CATEGORICAL_FEATURES)
-assert cat_train.shape[1] == len(CATEGORICAL_FEATURES) == len(cat_cardinalities)
-
-n_pos = int(y_train.sum())
-n_neg = int(len(y_train) - n_pos)
-pos_weight = torch.tensor([n_neg / n_pos], dtype=torch.float32, device=device)
-
-print(f"Tokens per session: {1 + n_numeric + len(CATEGORICAL_FEATURES)} "
-      f"(1 CLS + {n_numeric} numeric + {len(CATEGORICAL_FEATURES)} categorical)")
-print(f"Categorical cardinalities: {cat_cardinalities}")
-
-train_loader = DataLoader(
-    TensorDataset(
-        torch.tensor(num_train),
-        torch.tensor(cat_train),
-        torch.tensor(y_train, dtype=torch.float32),
-    ),
-    batch_size=BATCH_SIZE,
-    shuffle=True,
-)
-
-
 # 2. model
 class FeatureTokenizer(nn.Module):
     def __init__(self, n_numeric: int, cardinalities: list[int], d_model: int):
@@ -154,91 +117,137 @@ class ShopperTransformer(nn.Module):
         return logits
 
 
-model = ShopperTransformer(n_numeric, cat_cardinalities).to(device)
-n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-print(f"Trainable parameters: {n_params:,}")
 
-criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
+# 3. train, evaluate, report
+def main():
+    # 1. load preprocessed splits
+    raw = np.load("shoppers_preprocessed.npz", allow_pickle=True)
+    y_train, y_val, y_test = raw["y_train"], raw["y_val"], raw["y_test"]
+    cat_cardinalities = raw["cat_cardinalities"].tolist()
 
+    # the numeric block is the leading slice of X; the one-hot tail is unused here
+    n_numeric = len(NUMERIC_FEATURES)
+    num_train = raw["X_train"][:, :n_numeric]
+    num_val = raw["X_val"][:, :n_numeric]
+    num_test = raw["X_test"][:, :n_numeric]
 
-@torch.no_grad()
-def predict_probs(num_np: np.ndarray, cat_np: np.ndarray) -> np.ndarray:
-    model.eval()
-    logits = model(
-        torch.tensor(num_np, device=device), torch.tensor(cat_np, device=device)
+    cat_train = raw["cat_codes_train"]
+    cat_val = raw["cat_codes_val"]
+    cat_test = raw["cat_codes_test"]
+
+    token_names = list(NUMERIC_FEATURES) + list(CATEGORICAL_FEATURES)
+    assert cat_train.shape[1] == len(CATEGORICAL_FEATURES) == len(cat_cardinalities)
+
+    n_pos = int(y_train.sum())
+    n_neg = int(len(y_train) - n_pos)
+    pos_weight = torch.tensor([n_neg / n_pos], dtype=torch.float32, device=device)
+
+    print(f"Tokens per session: {1 + n_numeric + len(CATEGORICAL_FEATURES)} "
+          f"(1 CLS + {n_numeric} numeric + {len(CATEGORICAL_FEATURES)} categorical)")
+    print(f"Categorical cardinalities: {cat_cardinalities}")
+
+    train_loader = DataLoader(
+        TensorDataset(
+            torch.tensor(num_train),
+            torch.tensor(cat_train),
+            torch.tensor(y_train, dtype=torch.float32),
+        ),
+        batch_size=BATCH_SIZE,
+        shuffle=True,
     )
-    return torch.sigmoid(logits).cpu().numpy()
 
 
-# 3. train with early stopping on validation PR-AUC
-best_val_pr_auc = -1.0
-best_weights = None
-best_epoch = 0
-wait = 0
 
-for epoch in range(1, MAX_EPOCHS + 1):
-    model.train()
-    for num_b, cat_b, yb in train_loader:
-        num_b = num_b.to(device)
-        cat_b = cat_b.to(device)
-        yb = yb.to(device)
-        optimizer.zero_grad()
-        loss = criterion(model(num_b, cat_b), yb)
-        loss.backward()
-        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        optimizer.step()
+    model = ShopperTransformer(n_numeric, cat_cardinalities).to(device)
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Trainable parameters: {n_params:,}")
 
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
+
+
+    @torch.no_grad()
+    def predict_probs(num_np: np.ndarray, cat_np: np.ndarray) -> np.ndarray:
+        model.eval()
+        logits = model(
+            torch.tensor(num_np, device=device), torch.tensor(cat_np, device=device)
+        )
+        return torch.sigmoid(logits).cpu().numpy()
+
+
+    # 3. train with early stopping on validation PR-AUC
+    best_val_pr_auc = -1.0
+    best_weights = None
+    best_epoch = 0
+    wait = 0
+
+    for epoch in range(1, MAX_EPOCHS + 1):
+        model.train()
+        for num_b, cat_b, yb in train_loader:
+            num_b = num_b.to(device)
+            cat_b = cat_b.to(device)
+            yb = yb.to(device)
+            optimizer.zero_grad()
+            loss = criterion(model(num_b, cat_b), yb)
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+
+        val_probs = predict_probs(num_val, cat_val)
+        val_pr_auc = average_precision_score(y_val, val_probs)
+
+        if val_pr_auc > best_val_pr_auc:
+            best_val_pr_auc = val_pr_auc
+            best_weights = copy.deepcopy(model.state_dict())
+            best_epoch = epoch
+            wait = 0
+        else:
+            wait += 1
+            if wait >= PATIENCE:
+                print(f"Early stopping at epoch {epoch} (no gain for {PATIENCE} epochs).")
+                break
+
+    model.load_state_dict(best_weights)
+    print(f"Best epoch: {best_epoch} (Val PR-AUC: {best_val_pr_auc:.4f})")
+
+    # 4. tune probability threshold on validation (maximizing F1)
     val_probs = predict_probs(num_val, cat_val)
-    val_pr_auc = average_precision_score(y_val, val_probs)
+    thresholds = np.linspace(0.2, 0.8, 61)
+    best_thresh = max(thresholds, key=lambda t: f1_score(y_val, (val_probs >= t).astype(int)))
+    print(f"Optimal threshold (from val F1): {best_thresh:.2f}")
 
-    if val_pr_auc > best_val_pr_auc:
-        best_val_pr_auc = val_pr_auc
-        best_weights = copy.deepcopy(model.state_dict())
-        best_epoch = epoch
-        wait = 0
-    else:
-        wait += 1
-        if wait >= PATIENCE:
-            print(f"Early stopping at epoch {epoch} (no gain for {PATIENCE} epochs).")
-            break
+    # 5. final evaluation on test
+    test_probs = predict_probs(num_test, cat_test)
+    test_preds_default = (test_probs >= 0.50).astype(int)
+    test_preds_tuned = (test_probs >= best_thresh).astype(int)
 
-model.load_state_dict(best_weights)
-print(f"Best epoch: {best_epoch} (Val PR-AUC: {best_val_pr_auc:.4f})")
+    print("\n--- Test Results (Default 0.50 Threshold) ---")
+    print(classification_report(y_test, test_preds_default, target_names=["No Purchase", "Purchase"]))
 
-# 4. tune probability threshold on validation (maximizing F1)
-val_probs = predict_probs(num_val, cat_val)
-thresholds = np.linspace(0.2, 0.8, 61)
-best_thresh = max(thresholds, key=lambda t: f1_score(y_val, (val_probs >= t).astype(int)))
-print(f"Optimal threshold (from val F1): {best_thresh:.2f}")
+    print(f"--- Test Results (Tuned {best_thresh:.2f} Threshold) ---")
+    print(classification_report(y_test, test_preds_tuned, target_names=["No Purchase", "Purchase"]))
 
-# 5. final evaluation on test
-test_probs = predict_probs(num_test, cat_test)
-test_preds_default = (test_probs >= 0.50).astype(int)
-test_preds_tuned = (test_probs >= best_thresh).astype(int)
+    print(f"ROC-AUC : {roc_auc_score(y_test, test_probs):.4f}")
+    print(f"PR-AUC  : {average_precision_score(y_test, test_probs):.4f}")
+    print("Confusion Matrix (Tuned):\n", confusion_matrix(y_test, test_preds_tuned))
 
-print("\n--- Test Results (Default 0.50 Threshold) ---")
-print(classification_report(y_test, test_preds_default, target_names=["No Purchase", "Purchase"]))
+    # 6. which features does [CLS] attend to? (last layer, averaged over heads)
+    model.eval()
+    with torch.no_grad():
+        _, attn = model(
+            torch.tensor(num_test, device=device),
+            torch.tensor(cat_test, device=device),
+            return_attention=True,
+        )
+    # attn: (B, n_tokens, n_tokens); row 0 is the CLS query, columns 1: are features
+    cls_attn = attn[:, 0, 1:].mean(dim=0).cpu().numpy()
+    order = np.argsort(cls_attn)[::-1][:10]
 
-print(f"--- Test Results (Tuned {best_thresh:.2f} Threshold) ---")
-print(classification_report(y_test, test_preds_tuned, target_names=["No Purchase", "Purchase"]))
+    print("\n--- Top 10 Features by [CLS] Attention (last layer) ---")
+    for idx in order:
+        print(f"{token_names[idx]:<30} {cls_attn[idx]:.4f}")
+    print("\nNote: attention weight is not a causal attribution. Compare it with the "
+          "XGBoost gain ranking rather than reading it as a feature importance.")
 
-print(f"ROC-AUC : {roc_auc_score(y_test, test_probs):.4f}")
-print(f"PR-AUC  : {average_precision_score(y_test, test_probs):.4f}")
-print("Confusion Matrix (Tuned):\n", confusion_matrix(y_test, test_preds_tuned))
-
-# 6. which features does [CLS] attend to? (last layer, averaged over heads)
-model.eval()
-with torch.no_grad():
-    _, attn = model(
-        torch.tensor(num_test, device=device),
-        torch.tensor(cat_test, device=device),
-        return_attention=True,
-    )
-# attn: (B, n_tokens, n_tokens); row 0 is the CLS query, columns 1: are features
-cls_attn = attn[:, 0, 1:].mean(dim=0).cpu().numpy()
-order = np.argsort(cls_attn)[::-1][:10]
-
-print("\n--- Top 10 Features by [CLS] Attention (last layer) ---")
-for idx in order:
-    print(f"{token_names[idx]:<30} {cls_attn[idx]:.4f}")
+if __name__ == "__main__":
+    main()

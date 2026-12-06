@@ -1,244 +1,270 @@
-import os
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
+from __future__ import annotations
 
-import copy
+import argparse
+import os
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")  # Non-GUI backend for saving PNGs on macOS
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-
-# Import xgboost and sklearn 
-from xgboost import XGBClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
-    roc_curve,
-    roc_auc_score,
-    precision_recall_curve,
     average_precision_score,
     confusion_matrix,
-    ConfusionMatrixDisplay,
+    precision_recall_curve,
+    roc_auc_score,
+    roc_curve,
 )
+from xgboost import XGBClassifier
 
-import torch
-import torch.nn as nn
-from torch.utils.data import TensorDataset, DataLoader
+from preprocess_data import load_shoppers
+from run_all import ALL_MODELS, PRETTY, RUNNERS, set_seed, tune_threshold
 
-# Setup & Reproducibility
-os.makedirs("charts", exist_ok=True)
-torch.manual_seed(42)
-np.random.seed(42)
-device = torch.device("cpu")
+OUTDIR = "blog_figures"
+CACHE = os.path.join(OUTDIR, "_scores_cache.npz")
+SEED = 42
+STYLE = {
+    "xgb":         ("#257de0", "-",   "XGBoost (GBDT)"),
+    "transformer": ("#ec4647", "--",  "FT-Transformer"),
+    "mlp":         ("#f2a600", "-.",  "MLP (64 → 32)"),
+    "logreg":      ("#00b894", (0, (5, 1)), "Logistic Regression"),
+    "autoencoder": ("#008a17", ":",   "Autoencoder (unsupervised)"),
+}
+ORDER = ["xgb", "transformer", "mlp", "logreg", "autoencoder"]
+
+INK = "#191919"
+INK_SOFT = "#666666"
 
 plt.rcParams.update({
     "font.size": 11,
     "axes.titlesize": 13,
     "axes.titleweight": "bold",
     "axes.labelsize": 11,
-    "legend.fontsize": 10,
+    "axes.edgecolor": "#cccccc",
+    "axes.labelcolor": INK,
+    "text.color": INK,
+    "xtick.color": INK_SOFT,
+    "ytick.color": INK_SOFT,
+    "legend.fontsize": 9.5,
+    "legend.frameon": False,
     "figure.dpi": 300,
+    "savefig.bbox": "tight",
+    "savefig.facecolor": "white",
 })
 
-# load preprocessed data
-raw = np.load("shoppers_preprocessed.npz", allow_pickle=True)
-X_train, y_train = raw["X_train"], raw["y_train"]
-X_val, y_val = raw["X_val"], raw["y_val"]
-X_test, y_test = raw["X_test"], raw["y_test"]
-feature_names = raw["feature_names"].tolist()
 
-n_pos = int(y_train.sum())
-n_neg = int(len(y_train) - n_pos)
-pos_weight_val = n_neg / n_pos
+# training / caching
+def compute_scores(csv, skip_ablation):
+    """Train every model once and return the test scores + tuned thresholds."""
+    data = load_shoppers(csv, verbose=True)
+    print()
 
-# -------------------------------------------------------------------------
-# fit all 4 models with the validated parameters
-# -------------------------------------------------------------------------
-print("Training Logistic Regression...")
-logreg = LogisticRegression(C=0.01, class_weight="balanced", max_iter=1000, random_state=42)
-logreg.fit(X_train, y_train)
-logreg_probs = logreg.predict_proba(X_test)[:, 1]
-logreg_preds = (logreg_probs >= 0.55).astype(int)
+    out = {"y_test": data["y_test"]}
+    for key in ORDER:
+        set_seed(SEED)
+        val_scores, test_scores, _ = RUNNERS[key](data, SEED)
+        thresh = tune_threshold(data["y_val"], val_scores, quantile=(key == "autoencoder"))
+        out[f"score_{key}"] = test_scores
+        out[f"thresh_{key}"] = thresh
+        print(f"  {PRETTY[key]:<28} PR-AUC={average_precision_score(data['y_test'], test_scores):.4f} "
+              f"thresh={thresh:.4f}")
 
-print("Training XGBoost (GBDT)...")
-xgb = XGBClassifier(
-    n_estimators=500,
-    learning_rate=0.05,
-    max_depth=4,
-    subsample=0.8,
-    colsample_bytree=0.8,
-    scale_pos_weight=pos_weight_val,
-    eval_metric="aucpr",
-    early_stopping_rounds=25,
-    random_state=42,
-    n_jobs=1, 
-)
-xgb.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
-xgb_probs = xgb.predict_proba(X_test)[:, 1]
-xgb_preds = (xgb_probs >= 0.73).astype(int)
+    # XGBoost again
+    xgb = XGBClassifier(
+        n_estimators=500, learning_rate=0.05, max_depth=4, subsample=0.8,
+        colsample_bytree=0.8, scale_pos_weight=data["pos_weight"], eval_metric="aucpr",
+        early_stopping_rounds=25, random_state=SEED, n_jobs=1)
+    xgb.fit(data["X_train"], data["y_train"],
+            eval_set=[(data["X_val"], data["y_val"])], verbose=False)
+    out["importances"] = xgb.feature_importances_
+    out["feature_names"] = np.array(data["feature_names"], dtype=object)
 
-print("Training MLP (64 -> 32)...")
-class ShopperMLP(nn.Module):
-    def __init__(self, in_features: int):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_features, 64),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(64, 32),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(32, 1),
-        )
-    def forward(self, x):
-        return self.net(x).squeeze(-1)
+    if not skip_ablation:
+        print("\n  --- ablation: rebuilding without PageValues ---")
+        abl = load_shoppers(csv, drop_page_values=True, verbose=False)
+        abl["dropped_page_values"] = True
+        for key in ["xgb", "transformer", "mlp", "logreg"]:
+            set_seed(SEED)
+            _, test_scores, _ = RUNNERS[key](abl, SEED)
+            ap = average_precision_score(abl["y_test"], test_scores)
+            out[f"abl_pr_{key}"] = ap
+            print(f"  {PRETTY[key]:<28} PR-AUC={ap:.4f} (no PageValues)")
 
-mlp = ShopperMLP(X_train.shape[1]).to(device)
-criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([pos_weight_val], dtype=torch.float32, device=device))
-optimizer = torch.optim.Adam(mlp.parameters(), lr=1e-3, weight_decay=1e-4)
-train_loader = DataLoader(TensorDataset(torch.tensor(X_train), torch.tensor(y_train, dtype=torch.float32)), batch_size=64, shuffle=True)
+    np.savez_compressed(CACHE, **out)
+    return out
 
-best_val_pr, best_weights, wait = -1.0, None, 0
-for epoch in range(1, 151):
-    mlp.train()
-    for xb, yb in train_loader:
-        xb, yb = xb.to(device), yb.to(device)
-        optimizer.zero_grad()
-        loss = criterion(mlp(xb), yb)
-        loss.backward()
-        optimizer.step()
-    mlp.eval()
-    with torch.no_grad():
-        vp = torch.sigmoid(mlp(torch.tensor(X_val, device=device))).cpu().numpy()
-    v_pr = average_precision_score(y_val, vp)
-    if v_pr > best_val_pr:
-        best_val_pr, best_weights, wait = v_pr, copy.deepcopy(mlp.state_dict()), 0
+
+# figures
+def figure_roc(s):
+    """blog_figures/roc_curves.png"""
+    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+    for key in ORDER:
+        color, dash, label = STYLE[key]
+        fpr, tpr, _ = roc_curve(s["y_test"], s[f"score_{key}"])
+        auc = roc_auc_score(s["y_test"], s[f"score_{key}"])
+        ax.plot(fpr, tpr, color=color, linestyle=dash, linewidth=2,
+                label=f"{label}  (AUC {auc:.3f})")
+    ax.plot([0, 1], [0, 1], color="#bbbbbb", linestyle=(0, (2, 3)), linewidth=1.5,
+            label="Random chance  (AUC 0.500)")
+    ax.set_title("ROC curves — test set")
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate (recall)")
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1.005)
+    ax.legend(loc="lower right")
+    ax.grid(color="#eeeeee", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    save(fig, "roc_curves.png")
+
+
+def figure_pr(s):
+    """blog_figures/pr_curves.png"""
+    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+    for key in ORDER:
+        color, dash, label = STYLE[key]
+        prec, rec, _ = precision_recall_curve(s["y_test"], s[f"score_{key}"])
+        ap = average_precision_score(s["y_test"], s[f"score_{key}"])
+        ax.plot(rec, prec, color=color, linestyle=dash, linewidth=2,
+                label=f"{label}  (PR-AUC {ap:.3f})")
+    baseline = float(np.mean(s["y_test"]))
+    ax.axhline(baseline, color="#bbbbbb", linestyle=(0, (2, 3)), linewidth=1.5,
+               label=f"No-skill baseline  ({baseline:.3f})")
+    ax.set_title("Precision–recall curves — the metric that matters here")
+    ax.set_xlabel("Recall (share of buyers caught)")
+    ax.set_ylabel("Precision (share of alerts that were buyers)")
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1.005)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2)
+    ax.grid(color="#eeeeee", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    save(fig, "pr_curves.png")
+
+
+def figure_confusion(s):
+    """blog_figures/confusion_matrices.png"""
+    fig, axes = plt.subplots(2, 3, figsize=(12, 7.6))
+    y = s["y_test"]
+    for ax, key in zip(axes.flat, ORDER):
+        preds = (s[f"score_{key}"] >= s[f"thresh_{key}"]).astype(int)
+        cm = confusion_matrix(y, preds, labels=[0, 1])
+        ax.imshow(cm, cmap="Blues", vmin=0, vmax=cm.max())
+        for i in range(2):
+            for j in range(2):
+                ax.text(j, i, f"{cm[i, j]:,}", ha="center", va="center",
+                        fontsize=13,
+                        color="white" if cm[i, j] > cm.max() * 0.55 else INK)
+        ax.set_xticks([0, 1], ["No purchase", "Purchase"], fontsize=9)
+        ax.set_yticks([0, 1], ["No purchase", "Purchase"], fontsize=9, rotation=90, va="center")
+        ax.set_xlabel("Predicted", fontsize=9.5)
+        ax.set_ylabel("Actual", fontsize=9.5)
+        recall = cm[1, 1] / cm[1].sum()
+        prec = cm[1, 1] / max(cm[:, 1].sum(), 1)
+        ax.set_title(f"{STYLE[key][2]}\ncut-off {s[f'thresh_{key}']:.2f} · "
+                     f"precision {prec:.2f} · recall {recall:.2f}",
+                     fontsize=10.5)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    axes.flat[-1].axis("off")
+    fig.suptitle("Test-set confusion matrices, each at its own validation-tuned cut-off",
+                 fontsize=13.5, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    save(fig, "confusion_matrices.png")
+
+
+def figure_importance(s):
+    """blog_figures/xgb_feature_importance.png"""
+    imp = s["importances"]
+    names = list(s["feature_names"])
+    top = np.argsort(imp)[-10:]
+    vals, labels = imp[top], [names[i] for i in top]
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    bars = ax.barh(labels, vals, color="#257de0", height=0.62)
+    bars[-1].set_color("#1a5fab")  
+    ax.set_title("What XGBoost actually uses (gain importance, top 10)")
+    ax.set_xlabel("Share of total gain")
+    ax.set_xlim(0, max(vals) * 1.2)
+    ax.grid(axis="x", color="#eeeeee", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    for bar, val in zip(bars, vals):
+        ax.text(val + max(vals) * 0.015, bar.get_y() + bar.get_height() / 2,
+                f"{val:.3f}", va="center", fontsize=9.5, color=INK_SOFT)
+    save(fig, "xgb_feature_importance.png")
+
+
+def figure_ablation(s):
+    """blog_figures/pagevalues_ablation.png"""
+    keys = [k for k in ["xgb", "transformer", "mlp", "logreg"] if f"abl_pr_{k}" in s]
+    if not keys:
+        print("  (no ablation scores cached, skipping pagevalues_ablation.png)")
+        return
+    full = [average_precision_score(s["y_test"], s[f"score_{k}"]) for k in keys]
+    abl = [float(s[f"abl_pr_{k}"]) for k in keys]
+    labels = [STYLE[k][2].split(" (")[0] for k in keys]
+    x = np.arange(len(keys))
+    w = 0.36
+
+    fig, ax = plt.subplots(figsize=(8.5, 5))
+    b1 = ax.bar(x - w / 2 - 0.01, full, w, label="All features", color="#257de0")
+    b2 = ax.bar(x + w / 2 + 0.01, abl, w, label="PageValues removed", color="#00b894")
+
+    baseline = float(np.mean(s["y_test"]))
+    ax.axhline(baseline, color="#999999", linestyle=(0, (2, 3)), linewidth=1.5,
+               label=f"No-skill baseline ({baseline:.3f})")
+
+    for bars in (b1, b2):
+        for bar in bars:
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.012,
+                    f"{bar.get_height():.3f}", ha="center", fontsize=9.5, color=INK)
+
+    ax.set_xticks(x, labels, fontsize=10)
+    ax.set_ylabel("PR-AUC (test set)")
+    ax.set_ylim(0, max(full) * 1.28)
+    ax.set_title("One column carries half the performance")
+    ax.legend(loc="upper center", ncol=3)
+    ax.grid(axis="y", color="#eeeeee", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    save(fig, "pagevalues_ablation.png")
+
+
+def save(fig, name):
+    path = os.path.join(OUTDIR, name)
+    fig.savefig(path)
+    plt.close(fig)
+    print(f"  wrote {path}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv", default="online_shoppers_intention.csv")
+    ap.add_argument("--reuse", action="store_true", help="redraw from cached scores")
+    ap.add_argument("--skip-ablation", action="store_true")
+    args = ap.parse_args()
+
+    os.makedirs(OUTDIR, exist_ok=True)
+
+    if args.reuse and os.path.exists(CACHE):
+        print(f"Reusing cached scores from {CACHE}")
+        s = dict(np.load(CACHE, allow_pickle=True))
     else:
-        wait += 1
-        if wait >= 15:
-            break
+        s = compute_scores(args.csv, args.skip_ablation)
 
-mlp.load_state_dict(best_weights)
-mlp.eval()
-with torch.no_grad():
-    mlp_probs = torch.sigmoid(mlp(torch.tensor(X_test, device=device))).cpu().numpy()
-mlp_preds = (mlp_probs >= 0.75).astype(int)
+    print("\nDrawing figures:")
+    figure_roc(s)
+    figure_pr(s)
+    figure_confusion(s)
+    figure_importance(s)
+    figure_ablation(s)
+    print(f"\nAll figures in ./{OUTDIR}/")
 
-print("Training Autoencoder...")
-class ShopperAutoencoder(nn.Module):
-    def __init__(self, in_features: int):
-        super().__init__()
-        self.encoder = nn.Sequential(
-            nn.Linear(in_features, 32), nn.ReLU(), nn.Dropout(0.2),
-            nn.Linear(32, 12), nn.ReLU(),
-        )
-        self.decoder = nn.Sequential(
-            nn.Linear(12, 32), nn.ReLU(),
-            nn.Linear(32, in_features),
-        )
-    def forward(self, x):
-        return self.decoder(self.encoder(x))
 
-ae = ShopperAutoencoder(X_train.shape[1]).to(device)
-ae_opt = torch.optim.Adam(ae.parameters(), lr=1e-3, weight_decay=1e-4)
-ae_loader = DataLoader(TensorDataset(torch.tensor(X_train[y_train == 0])), batch_size=64, shuffle=True)
-
-for epoch in range(1, 151):
-    ae.train()
-    for (xb,) in ae_loader:
-        xb = xb.to(device)
-        ae_opt.zero_grad()
-        loss = nn.functional.mse_loss(ae(xb), xb)
-        loss.backward()
-        ae_opt.step()
-
-ae.eval()
-with torch.no_grad():
-    x_test_t = torch.tensor(X_test, device=device)
-    ae_scores = torch.mean((x_test_t - ae(x_test_t)) ** 2, dim=1).cpu().numpy()
-ae_preds = (ae_scores >= 0.03446).astype(int)
-
-# Store results for plotting
-models = [
-    ("XGBoost (GBDT)", xgb_probs, xgb_preds, "#1f77b4"),
-    ("MLP (64 → 32)", mlp_probs, mlp_preds, "#ff7f0e"),
-    ("Logistic Regression", logreg_probs, logreg_preds, "#2ca02c"),
-    ("Autoencoder (Unsupervised)", ae_scores, ae_preds, "#d62728"),
-]
-
-# -------------------------------------------------------------------------
-# Chart 1: ROC Curves
-# -------------------------------------------------------------------------
-fig, ax = plt.subplots(figsize=(7.5, 5.5))
-for name, scores, _, color in models:
-    fpr, tpr, _ = roc_curve(y_test, scores)
-    auc_val = roc_auc_score(y_test, scores)
-    ax.plot(fpr, tpr, label=f"{name} (AUC = {auc_val:.4f})", color=color, linewidth=2.2)
-
-ax.plot([0, 1], [0, 1], "k--", alpha=0.5, label="Random Chance (AUC = 0.5000)")
-ax.set_title("ROC Curves — Online Purchase Prediction (Test Set)")
-ax.set_xlabel("False Positive Rate")
-ax.set_ylabel("True Positive Rate (Recall)")
-ax.legend(loc="lower right", frameon=True)
-ax.grid(alpha=0.25)
-plt.tight_layout()
-plt.savefig("charts/roc_curves.png")
-plt.close()
-
-# -------------------------------------------------------------------------
-# Chart 2: Precision-Recall Curves
-# -------------------------------------------------------------------------
-fig, ax = plt.subplots(figsize=(7.5, 5.5))
-for name, scores, _, color in models:
-    prec, rec, _ = precision_recall_curve(y_test, scores)
-    pr_auc = average_precision_score(y_test, scores)
-    ax.plot(rec, prec, label=f"{name} (PR-AUC = {pr_auc:.4f})", color=color, linewidth=2.2)
-
-baseline_rate = y_test.mean()
-ax.axhline(baseline_rate, color="k", linestyle="--", alpha=0.5, label=f"No-Skill Baseline ({baseline_rate:.3f})")
-ax.set_title("Precision-Recall Curves — Imbalanced Class Evaluation")
-ax.set_xlabel("Recall (Purchase Class)")
-ax.set_ylabel("Precision (Purchase Class)")
-ax.legend(loc="upper right", frameon=True)
-ax.grid(alpha=0.25)
-plt.tight_layout()
-plt.savefig("charts/pr_curves.png")
-plt.close()
-
-# -------------------------------------------------------------------------
-# Chart 3: Top 10 Feature Importance (XGBoost)
-# -------------------------------------------------------------------------
-importances = xgb.feature_importances_
-top_idx = np.argsort(importances)[-10:]  # ascending for horizontal bar chart
-top_names = [feature_names[i] for i in top_idx]
-top_vals = importances[top_idx]
-
-fig, ax = plt.subplots(figsize=(8, 5))
-bars = ax.barh(top_names, top_vals, color="#1f77b4", edgecolor="none", height=0.65)
-ax.set_title("Top 10 Predictive Features (XGBoost Gain Importance)")
-ax.set_xlabel("Relative Feature Importance")
-ax.set_xlim(0, max(top_vals) * 1.18)
-ax.grid(axis="x", alpha=0.25)
-
-for bar, val in zip(bars, top_vals):
-    ax.text(val + 0.004, bar.get_y() + bar.get_height() / 2, f"{val:.3f}", va="center", fontsize=10)
-
-plt.tight_layout()
-plt.savefig("charts/xgb_feature_importance.png")
-plt.close()
-
-# -------------------------------------------------------------------------
-# Chart 4: 2x2 Confusion Matrices
-# -------------------------------------------------------------------------
-fig, axes = plt.subplots(2, 2, figsize=(9, 7.5))
-for ax, (name, _, preds, _) in zip(axes.flat, models):
-    cm = confusion_matrix(y_test, preds)
-    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=["No Purchase", "Purchase"])
-    disp.plot(ax=ax, cmap="Blues", colorbar=False, values_format="d")
-    ax.set_title(name, fontsize=11.5)
-
-plt.suptitle("Test Set Confusion Matrices (Tuned Thresholds)", fontsize=14, fontweight="bold", y=0.99)
-plt.tight_layout()
-plt.savefig("charts/confusion_matrices.png")
-plt.close()
-
-print("Saved all 4 high-resolution charts to ./charts/")
+if __name__ == "__main__":
+    main()

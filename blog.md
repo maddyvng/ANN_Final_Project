@@ -13,7 +13,7 @@ Our working hypothesis is that neural networks can capture complex, non-linear b
 
 ## Methodology & Data
 
-### The data: 12,330 shopping trips, and most of them results in no-purchase.
+### The data: 12,330 shopping trips, and most of them result in no-purchase.
 
 Consider the last time you visited an online store without making a purchase. You may have browsed several products, reviewed the shipping information, become distracted, and eventually closed the browser tab. This interaction represents a single observation in our dataset.
 
@@ -33,7 +33,7 @@ The 17 columns fall into three groups:
 
 The label we predict is `Revenue`, true if the visit ended in a transaction. There are no missing values anywhere, which saved us a lot of headache to preprocess this.
 
-There is one column that stands out when we go through the data, **PageValues**. This variable represents a Google Analytics metric that estimates the average monetary value of a page based on its contribution to completed transactions. Its value is determined using information about whether a purchase was eventually made during the session. As a result, PageValues provides insight into the relationship between specific pages and purchasing behaviour, but it should be interpreted with caution when predicting purchase intentions, as it may contain information that would not have been available at the time of the user's visit.
+There is one column that stands out when we go through the data, **PageValues**. This variable represents a Google Analytics metric that estimates the average monetary value of a page based on its contribution to completed transactions. Its value is determined using information about whether a purchase was eventually made during the session. As a result, PageValues provides insight into the relationship between specific pages and purchasing behavior, but it should be interpreted with caution when predicting purchase intentions, as it gives the model a shortcut compared to pure browsing behavior.
 
 ### Our process: getting the data ready
 
@@ -50,7 +50,7 @@ keep = ~pd.concat([X_df, pd.Series(y, name=TARGET)], axis=1).duplicated()
 
 #### Step 2: Split the data
 
-We divided the data into three sets: 70% for training, 15% for validation and 15% for testing. We used a fixed random seed to make sure that every model uses exactly the same data split, allowing for a fair comparison of their performance. The split is also *stratified*, meaning that each set maintains roughly the same proportion of buyers as the original dataset (15.6%). This ensures that the buyer-to-non-buyer ratio remains consistent across all three sets.
+We divided the data into three sets: 70% for training, 15% for validation and 15% for testing. We used a fixed random seed to make sure that every model uses exactly the same data split, allowing for a fair comparison of their performance. The split is also *stratified* or balanced, meaning that each set maintains roughly the same proportion of buyers as the original dataset (15.6%). This ensures that the buyer-to-non-buyer ratio remains consistent across all three sets.
 
 ```python
 idx_fit, idx_test = train_test_split(
@@ -73,7 +73,7 @@ num_val   = scaler.transform(X_num.iloc[idx_val])
 num_test  = scaler.transform(X_num.iloc[idx_test])
 ```
 
-As shown in the code, `.fit()` is used only once and only on the training data. This is important because the model should not have access to information from the validation or test sets during training. If we had scaled the entire dataset before splitting it, information from the test set would have influenced the training process. This can lead to the model might appear to perform better than it actually would on new, unseen data.
+As shown in the code, `.fit()` is used only once and only on the training data. This is important because the model should not have access to information from the validation or test sets during training. If we had scaled the entire dataset before splitting it, information from the test set would have influenced the training process. This can make the model  appear to perform better than it actually would on new, unseen data.
 
 But why is scaling necessary in the first place?
 
@@ -81,7 +81,7 @@ The numerical variables in our dataset have very different ranges. For example, 
 
 #### Step 4: Encode the categories twice
 
-The seven categorical columns, like `Month` and `TrafficType`, were one-hot encoded for most of our models. Each category becomes its own yes/no column, turning 17 columns into 73.
+The seven categorical columns, like `Month` and `TrafficType`, were one-hot encoded (where each category like month is turned into a checklist of simple Yes/No binary columns) for most of our models. Each category becomes its own yes/no column, and 10 numeric columns stay as 10 columns, and the 7 categorical columns expand into 63 binary colums for a total of 73.
 
 ```python
 encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
@@ -127,7 +127,7 @@ An FT-Transformer answers it by pretending each feature is a word. Every feature
 [CLS] + 10 numeric tokens + 7 categorical tokens = 18 tokens
 ```
 
-Numeric features get a learned per-feature projection, and categorical features get a learned embedding table.
+Numeric features get a learned per-feature projection, and categorical features get a custom lookup table where the model learns its own numerical 'profile' for each category, allowing it to discover on its own that certain months behave similarly.
 
 ```python
 def forward(self, x_num, x_cat):
@@ -153,9 +153,9 @@ The main difference compared to the MLP is how categorical features are represen
 
 The other four models are *supervised*, i.e. we show them visits, we show them whether each one ended in a purchase, and they learn the mapping. The autoencoder never sees a single buyer.
 
-Instead it is trained **only on visits that ended without a purchase**, and its task is to squeeze each one through a narrow 12-number bottleneck and then rebuild it. The hope is that it gets very good at reconstructing ordinary non-buying visits and correspondingly bad at reconstructing buyers so a large reconstruction error becomes a buying signal.
+Instead it is trained **only on visits that ended without a purchase**, and its task is to squeeze each one through a narrow 12-number bottleneck and then rebuild it. The hope is that it gets very good at reconstructing ordinary non-buying visits and correspondingly bad at reconstructing buyers so a large reconstruction error (how badly the model makes mistakes when trying to rebuild a session from memory) becomes a buying signal.
 
-It ask a different question: can you spot buyers by their strangeness alone? 
+It asks a different question: can you spot buyers by their strangeness alone? 
 
 #### When to stop
 
@@ -218,9 +218,7 @@ The F1 score balances precision and recall, making it useful when choosing a thr
 
 The selected thresholds for our models ranged between 0.55 and 0.80, which is quite different from the default value of 0.50. This shows the importance of choosing a threshold by testing it.
 
-#### How we evaluated the final models
-
-#### The test set was used only once
+#### How we evaluated the final models, using the test set only once
 
 All decisions during model development, including the model architecture, learning rate, stopping point and classification threshold, were based on the validation set. The test set was kept separate and used only for the final evaluation, producing the results presented in the Results section.
 
@@ -231,9 +229,47 @@ To avoid this, we placed the entire process in a single script, `run_all.py`, wh
 
 
 ## Results
-Outline the results and findings of the project.
-Prepare plots and figures to show 
+All five models were evaluated once on the held-out test set (1,831 sessions: 1,545 non-buyers and 286 buyers) using the classification thresholds selected on the validation set.
 
+### Overall Model Comparison
+
+XGBoost achieved the strongest overall performance across both PR-AUC (`0.765`) and ROC-AUC (`0.939`), outperforming the random no-skill baseline (`0.156`) by **4.9×**. Among the neural network architectures, the FT-Transformer (`0.749` PR-AUC) outperformed the standard MLP (`0.723` PR-AUC) and converged earlier (epoch 23 vs. epoch 34), while all four supervised models substantially outperformed the unsupervised Autoencoder (`0.300` PR-AUC).
+
+| Model | PR-AUC | ROC-AUC | Improvement over baseline (0.156) |
+| :--- | :---: | :---: | :---: |
+| **XGBoost** | **0.765** | **0.939** | **4.9×** |
+| **FT-Transformer** | 0.749 | 0.934 | 4.8× |
+| **MLP (64 → 32)** | 0.723 | 0.926 | 4.6× |
+| **Logistic regression** | 0.672 | 0.910 | 4.3× |
+| **Autoencoder** | 0.300 | 0.673 | 1.9× |
+
+![Precision-recall curves](https://github.com/maddyvng/ANN_Final_Project/blob/main/blog_figures/pr_curves.png?raw=true)
+*Figure 1: Precision–recall curves for all five models on the test set. The dashed line at 0.156 represents a random no-skill baseline. All four supervised models separate buyers cleanly across thresholds, whereas the unsupervised Autoencoder performs noticeably worse.*
+
+![ROC curves](https://github.com/maddyvng/ANN_Final_Project/blob/main/blog_figures/roc_curves.png?raw=true)
+*Figure 2: ROC curves for all five models on the test set. While ROC-AUC values exceed 0.91 for all supervised models, Precision–Recall curves provide a stricter view under the 84.4% / 15.6% class imbalance.*
+
+![Confusion matrices](https://github.com/maddyvng/ANN_Final_Project/blob/main/blog_figures/confusion_matrices.png?raw=true)
+*Figure 3: Test-set confusion matrices for all five models using their validation-tuned F1 thresholds. At its selected threshold, the Autoencoder flagged 620 of 1,831 sessions as purchases, of which only 159 were true buyers (precision ≈ 0.26).*
+
+### Feature Importance & `PageValues` Ablation
+
+Inspecting XGBoost's gain importance revealed that `PageValues` accounted for **0.272** of total feature importance—roughly 3.5× more than the next highest feature (`Month_Nov`). Across the dataset, `PageValues` is zero for **88.6%** of non-buyers compared to only **19.4%** of buyers.
+
+![XGBoost feature importance](https://github.com/maddyvng/ANN_Final_Project/blob/main/blog_figures/xgb_feature_importance.png?raw=true)
+*Figure 4: Top ten most important features in XGBoost measured by gain. `PageValues` dominates model splits (0.272), followed by seasonal indicators (`Month_Nov`, `Month_Mar`, `Month_May`) and page engagement metrics.*
+
+To measure how heavily the models relied on `PageValues` versus pure browsing behavior, we retrained all four supervised models from scratch with `PageValues` removed (`python run_all.py --drop-page-values`). Every model lost roughly half of its PR-AUC, narrowing the gap between the best and worst supervised models from `0.093` to `0.029` and shifting the top rank from XGBoost (`0.353`) to the MLP (`0.357`).
+
+| Model | PR-AUC with `PageValues` | Without `PageValues` | Performance decrease |
+| :--- | :---: | :---: | :---: |
+| **XGBoost** | **0.765** | 0.353 | −54% |
+| **FT-Transformer** | 0.749 | 0.346 | −54% |
+| **MLP (64 → 32)** | 0.723 | **0.357** | −51% |
+| **Logistic regression** | 0.672 | 0.328 | −51% |
+
+![PageValues ablation](https://github.com/maddyvng/ANN_Final_Project/blob/main/blog_figures/pagevalues_ablation.png?raw=true)
+*Figure 5: PR-AUC for the four supervised models with and without `PageValues`, compared against the 0.156 random baseline. Removing `PageValues` cuts PR-AUC by 51–54% across all architectures and compresses the performance spread between trees and neural networks.*
 
 
 ## Discussion
@@ -279,7 +315,7 @@ One of the most important findings came from examining which features the XGBoos
 
 *Figure: Feature importance for the ten most important features in XGBoost, measured using gain. `PageValues` accounts for 0.272 of the total importance, approximately three and a half times more than the next most important feature.*
 
-The results show that `PageValues` had a much greater influence on the model than any other feature. This raised an important question: was the model actually learning patterns in online shopping behaviour, or was it relying mainly on this single column?
+The results show that `PageValues` had a much greater influence on the model than any other feature. This raised an important question: was the model actually learning patterns in online shopping behavior, or was it relying mainly on this single column?
 
 To investigate this, we removed `PageValues` and trained all models again from scratch.
 
@@ -298,17 +334,17 @@ The results show that all four models lost approximately half of their performan
 
 **First, the differences between the models become much smaller.** When `PageValues` is included, the difference between the best and worst-performing models is 0.093 PR-AUC. Without it, the difference is only 0.029. The ranking also changes completely, with the MLP becoming the best-performing model and XGBoost dropping to third place.
 
-This suggests that much of the performance difference we originally observed between the models was related to how effectively they used this single feature, rather than their ability to identify more general patterns in shopping behaviour. 
+This suggests that much of the performance difference we originally observed between the models was related to how effectively they used this single feature, rather than their ability to identify more general patterns in shopping behavior. 
 
-**Second, we need to consider whether `PageValues` is an appropriate feature to use in the first place.** As explained earlier, `PageValues` is a Google Analytics metric based on the average value of the pages visited during a session. The value is calculated using information about pages that were associated with completed purchases. This means the feature contains some information about what successful purchasing behaviour looks like.
+**Second, we need to consider whether `PageValues` is an appropriate feature to use in the first place.** As explained earlier, `PageValues` is a Google Analytics metric based on the average value of the pages visited during a session. The value is calculated using information about pages that were associated with completed purchases. This means the feature contains some information about what successful purchasing behavior looks like.
 
 The difference between buyers and non-buyers is also quite clear. `PageValues` is zero for 88.6% of non-buyers, compared to only 19.4% of buyers.
 
 This raises the question of whether using this feature gives the models an unfair advantage. After considering this, we concluded that it is not necessarily data leakage. The metric is calculated using historical website data rather than information from the specific visit being predicted. It is also available to an online retailer when making real-time predictions, which is the intended setting of the original dataset.
 
-However, it is still not an entirely neutral feature. Since it is based on historical purchasing behaviour, it already contains information that helps distinguish buyers from non-buyers. In this sense, the model is not learning everything from the visitor's browsing behaviour alone.
+However, it is still not an entirely neutral feature. Since it is based on historical purchasing behavior, it already contains information that helps distinguish buyers from non-buyers. In this sense, the model is not learning everything from the visitor's browsing behavior alone.
 
-Our conclusion is that both sets of results are worth reporting. **The PR-AUC of 0.765 represents the performance when `PageValues` is available**, as it would be in the intended practical setting. **A PR-AUC of approximately 0.35 represents what the models can achieve without this feature**, providing a better indication of how much they can learn from the remaining browsing behaviour.
+Our conclusion is that both sets of results are worth reporting. **The PR-AUC of 0.765 represents the performance when `PageValues` is available**, as it would be in the intended practical setting. **A PR-AUC of approximately 0.35 represents what the models can achieve without this feature**, providing a better indication of how much they can learn from the remaining browsing behavior.
 
 ### Why the autoencoder performed poorly, and why we included it
 
@@ -320,7 +356,7 @@ Interestingly, the basic idea behind the autoencoder did show some potential. Bu
 
 However, the difference was not large enough to reliably distinguish individual buyers from non-buyers. Although the average reconstruction errors were different, the distributions overlapped considerably. As a result, the model struggled to identify individual visits correctly.
 
-**The main problem was therefore the approach itself** 
+**The main problem was therefore the approach itself.** 
 Anomaly detection works best when the observations we want to identify are unusual compared to the rest of the data. This is useful in applications such as fraud detection, equipment failures or unusual network activity.
 
 However, a visit that results in a purchase is not necessarily unusual. Buyers and non-buyers may visit the same pages, use the same browsers and visit during the same months. The difference is more likely to come from combinations of features rather than one particularly unusual value. Since the autoencoder was trained to identify unusual observations, its approach was not particularly well suited to this problem.
@@ -344,9 +380,10 @@ After tuning the thresholds using the validation set, we obtained values between
 Our pipeline supports experiments with multiple random seeds through the `--seeds` argument in `run_all.py`, which calculates the average performance and variation across runs. However, we did not carry out these additional experiments due to time constraints. 
 
 
-### Comparison with previous research
-
-
-
 ## Conclusion
-Summarize the main results and implications of your project.
+
+This project investigated whether neural networks outperform traditional machine learning models when predicting online purchasing intention across **12,205 deduplicated e-commerce sessions**. Across five modeling paradigms evaluated under strict validation-based tuning and severe class imbalance (`84.4%` non-buyers vs. `15.6%` buyers), we draw three main conclusions:
+
+1. **Gradient Boosted Decision Trees remain the strongest practical choice:** XGBoost achieved the highest PR-AUC (`0.765`) and ROC-AUC (`0.939`) while training roughly ten times faster than the FT-Transformer. On structured tabular clickstream data of this scale, tree ensembles provide the best balance of predictive accuracy, interpretability, and computational efficiency.
+2. **Feature representation matters for tabular neural networks:** Among neural architectures, the FT-Transformer (`0.749` PR-AUC) outperformed the one-hot encoded MLP (`0.723` PR-AUC), demonstrating that learned categorical embeddings and self-attention capture cross-feature relationships more effectively than sparse binary encodings—even though the added complexity did not surpass XGBoost.
+3. **Supervised labels and historical page-value signals drive real-world performance:** Unsupervised anomaly detection via an Autoencoder (`0.300` PR-AUC) proved inadequate because buyers and non-buyers share overlapping browsing patterns. Meanwhile, our ablation study (that tested when we drop one feature, PageValues, and retrain everything from scratch to see how much the models depend on it) showed that `PageValues` accounts for roughly half of every supervised model's PR-AUC (`~0.75` down to `~0.35`), underscoring that while clickstream models can effectively target high-intent shoppers in production, much of their predictive power relies on historical page-conversion metrics rather than raw session duration alone.

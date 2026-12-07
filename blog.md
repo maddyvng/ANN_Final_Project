@@ -1,5 +1,9 @@
+# Online Shopper Purchase Prediction
 
-
+## Introduction and Problem Statement
+Clearly state the purpose and objectives of the project.
+Provide context and background information on the topic.
+Explain the problem or research question the project aims to address.
 
 ## Methodology & Data
 
@@ -217,3 +221,126 @@ All decisions during model development, including the model architecture, learni
 This distinction is important because repeatedly checking performance on the test set could influence our decisions and lead us to adjust the models based on information they should not have access to. This would make the final results less reliable and give an overly optimistic picture of model performance.
 
 To avoid this, we placed the entire process in a single script, `run_all.py`, which runs the full pipeline from beginning to end and recomputes all results from scratch. This also makes the process easier to reproduce and ensures consistency. In other words, every result reported in this post comes directly from running this script.
+
+
+
+## Results
+Outline the results and findings of the project.
+Prepare plots and figures to show 
+
+
+
+## Discussion
+
+### The neural networks performed worse than the decision trees
+
+We spent much of the project developing and testing neural networks. However, the best-performing model turned out to be XGBoost, which is based on decision trees. The results are summarised below:
+
+| Model | PR-AUC | ROC-AUC | Improvement over baseline (0.156) |
+| --- | --- | --- | --- |
+| XGBoost | 0.765 | 0.939 | 4.9x |
+| FT-Transformer | 0.749 | 0.934 | 4.8x |
+| MLP | 0.723 | 0.926 | 4.6x |
+| Logistic regression | 0.672 | 0.910 | 4.3x |
+| Autoencoder | 0.300 | 0.673 | 1.9x |
+
+![Precision–recall curves for all five models](/blog_figures/pr_curves.png)
+
+*Figure: Precision–recall curves for all five models. The dashed line at 0.156 represents the baseline for a model that makes random predictions. The autoencoder performs noticeably worse than the other models.*
+
+![ROC curves for all five models](/blog_figures/roc_curves.png)
+
+*Figure: ROC curves for all five models. Although all models appear to perform relatively well, ROC-AUC can give an overly positive impression when working with imbalanced datasets.*
+
+
+XGBoost achieved the best overall results. This is not particularly surprising, as decision tree-based models are often very effective when working with smaller tabular datasets. They can identify patterns by splitting the data according to feature values. For example, the model can learn whether `PageValues` is above zero or whether a visit took place in November. These types of relationships are common in tabular data and are relatively easy for decision trees to capture.
+
+Neural networks, on the other hand, need to learn these relationships from the data themselves. With a relatively small dataset, this can be more difficult. Deep learning models are often particularly effective when working with data that has a more complex structure, such as images or sequences of text. Our dataset consists of individual rows of numerical and categorical values, which provides less opportunity for these models to take advantage of their architecture.
+
+**One particularly interesting comparison is between the FT-Transformer and the MLP**, since both are neural networks trained using the same data and evaluation approach. The FT-Transformer achieved a PR-AUC of 0.749, compared to 0.723 for the MLP. It also reached its best performance earlier, at epoch 23 compared to epoch 34 for the MLP.
+
+However, we should be careful when interpreting this difference. Both models were trained using only one random seed, meaning we cannot be certain how much of the performance difference comes from the model architecture and how much is due to random variation. Repeating the experiments with several random seeds would help determine whether the difference is consistent. This would be one of our priorities if we continued the project.
+
+Our interpretation is that the difference is mainly related to how the two models handle categorical features. The MLP treats the different months as separate binary variables, meaning it has to learn their relationships independently. The transformer instead learns a numerical representation for each category, allowing it to identify similarities between months such as November and December. The fact that it also reached its best performance in fewer epochs supports the idea that this representation may be more suitable for the data.
+
+It is also important to consider the additional resources required by the transformer. It contains 106,433 parameters and took approximately ten times longer to train than XGBoost, while still achieving a slightly lower PR-AUC. If we were choosing a model for practical use, XGBoost would therefore be the more sensible choice. The interesting finding is that the FT-Transformer came relatively close to XGBoost. The comparison also suggests that how categorical features are represented can have an important effect on neural network performance.
+
+### One feature had a much larger influence than the others
+
+One of the most important findings came from examining which features the XGBoost model relied on most heavily.
+
+![XGBoost gain importance, top ten features](/blog_figures/xgb_feature_importance.png)
+
+*Figure: Feature importance for the ten most important features in XGBoost, measured using gain. `PageValues` accounts for 0.272 of the total importance, approximately three and a half times more than the next most important feature.*
+
+The results show that `PageValues` had a much greater influence on the model than any other feature. This raised an important question: was the model actually learning patterns in online shopping behaviour, or was it relying mainly on this single column?
+
+To investigate this, we removed `PageValues` and trained all models again from scratch.
+
+| Model | PR-AUC with PageValues | Without PageValues | Performance decrease |
+| --- | --- | --- | --- |
+| XGBoost | 0.765 | 0.353 | -54% |
+| FT-Transformer | 0.749 | 0.346 | -54% |
+| MLP | 0.723 | 0.357 | -51% |
+| Logistic regression | 0.672 | 0.328 | -51% |
+
+![PR-AUC with and without the PageValues column](/blog_figures/pagevalues_ablation.png)
+
+*Figure: PR-AUC for the four supervised models, with and without `PageValues`, compared against the baseline of 0.156. The results can be reproduced using `python run_all.py --drop-page-values`.*
+
+The results show that all four models lost approximately half of their performance after removing `PageValues`. This leads to two important observations.
+
+**First, the differences between the models become much smaller.** When `PageValues` is included, the difference between the best and worst-performing models is 0.093 PR-AUC. Without it, the difference is only 0.029. The ranking also changes completely, with the MLP becoming the best-performing model and XGBoost dropping to third place.
+
+This suggests that much of the performance difference we originally observed between the models was related to how effectively they used this single feature, rather than their ability to identify more general patterns in shopping behaviour. 
+
+**Second, we need to consider whether `PageValues` is an appropriate feature to use in the first place.** As explained earlier, `PageValues` is a Google Analytics metric based on the average value of the pages visited during a session. The value is calculated using information about pages that were associated with completed purchases. This means the feature contains some information about what successful purchasing behaviour looks like.
+
+The difference between buyers and non-buyers is also quite clear. `PageValues` is zero for 88.6% of non-buyers, compared to only 19.4% of buyers.
+
+This raises the question of whether using this feature gives the models an unfair advantage. After considering this, we concluded that it is not necessarily data leakage. The metric is calculated using historical website data rather than information from the specific visit being predicted. It is also available to an online retailer when making real-time predictions, which is the intended setting of the original dataset.
+
+However, it is still not an entirely neutral feature. Since it is based on historical purchasing behaviour, it already contains information that helps distinguish buyers from non-buyers. In this sense, the model is not learning everything from the visitor's browsing behaviour alone.
+
+Our conclusion is that both sets of results are worth reporting. **The PR-AUC of 0.765 represents the performance when `PageValues` is available**, as it would be in the intended practical setting. **A PR-AUC of approximately 0.35 represents what the models can achieve without this feature**, providing a better indication of how much they can learn from the remaining browsing behaviour.
+
+### Why the autoencoder performed poorly, and why we included it
+
+The autoencoder achieved a PR-AUC of 0.300, compared to the baseline of 0.156. This means it performed better than random predictions, but considerably worse than the other models.
+
+At its selected classification threshold, the autoencoder identified 620 out of 1,831 visits as potential purchases. However, only 159 of these were actual purchases, resulting in a precision of approximately 0.26. In practical terms, this means that around three out of four visits flagged by the model did not result in a purchase.
+
+Interestingly, the basic idea behind the autoencoder did show some potential. Buyers had a higher average reconstruction error than non-buyers: 0.0406 compared to 0.0294. This means that the model had more difficulty reconstructing visits that resulted in purchases, which is what we expected.
+
+However, the difference was not large enough to reliably distinguish individual buyers from non-buyers. Although the average reconstruction errors were different, the distributions overlapped considerably. As a result, the model struggled to identify individual visits correctly.
+
+**The main problem was therefore the approach itself** 
+Anomaly detection works best when the observations we want to identify are unusual compared to the rest of the data. This is useful in applications such as fraud detection, equipment failures or unusual network activity.
+
+However, a visit that results in a purchase is not necessarily unusual. Buyers and non-buyers may visit the same pages, use the same browsers and visit during the same months. The difference is more likely to come from combinations of features rather than one particularly unusual value. Since the autoencoder was trained to identify unusual observations, its approach was not particularly well suited to this problem.
+
+There is also another limitation. The reconstruction error is influenced by which features are difficult for the model to reproduce, rather than necessarily by which features are most relevant for predicting purchases. Since our dataset contains 63 one-hot encoded categorical features and 10 numerical features, much of the reconstruction error may reflect differences in browser types and traffic sources. These differences are not necessarily useful for identifying buyers.
+
+![Test-set confusion matrices for all five models](/blog_figures/confusion_matrices.png)
+
+*Figure: Confusion matrices for all five models on the test set, using the classification thresholds selected on the validation set. The autoencoder's results show that it struggles to correctly identify buyers compared to the other models.*
+
+We decided to keep the autoencoder in the project because its results are still informative. It shows that an unsupervised approach is not necessarily suitable for every classification problem. 
+
+### Challenges and limitations
+
+**The class imbalance affected our initial results.** Our first experiments produced high accuracy scores, but the models identified very few actual buyers. Giving more weight to the minority class improved this during training, but it also affected the predicted probabilities. Since buyers received 5.4 times more weight, the models tended to produce higher purchase probabilities. As a result, the standard classification threshold of 0.50 was no longer suitable.
+
+After tuning the thresholds using the validation set, we obtained values between 0.55 and 0.80. Using the default threshold would have resulted in lower precision for all models. For example, XGBoost's precision for buyers decreased from 0.67 at its selected threshold to 0.55 at the default threshold of 0.50.
+
+**We only used one random seed for our main comparison.** The comparison between the FT-Transformer and the MLP is based on one run for each model, with PR-AUC scores of 0.749 and 0.723, respectively. We therefore cannot determine whether the difference is mainly caused by the model architecture or by random variation.
+
+Our pipeline supports experiments with multiple random seeds through the `--seeds` argument in `run_all.py`, which calculates the average performance and variation across runs. However, we did not carry out these additional experiments due to time constraints. 
+
+
+### Comparison with previous research
+
+
+
+## Conclusion
+Summarize the main results and implications of your project.

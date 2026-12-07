@@ -1,0 +1,149 @@
+# Predicting Online Purchase Intent
+
+This repository contains the code and data used in our blog post. It allows you to reproduce all results and figures.
+
+**Blog post:** _(add link)_
+
+## Dataset
+
+We use the [Online Shoppers Purchasing Intention Dataset](https://archive.ics.uci.edu/dataset/468/online+shoppers+purchasing+intention+dataset) from the UCI Machine Learning Repository. It is shared under the CC BY 4.0 license ([Sakar & Kastro, 2018](https://doi.org/10.24432/C5F88Q)).
+
+The dataset contains:
+- 12,330 online shopping sessions collected over one year.
+- 17 input features and one target column (`Revenue`).
+- 1,908 purchases (15.5% of all sessions).
+- Each session comes from a different user.
+
+The file `online_shoppers_intention.csv` is included in this repository and has not been changed.
+
+## How to Run
+
+Install the required packages:
+
+```bash
+pip install -r requirements.txt
+```
+
+Run the following scripts in order:
+
+```bash
+python preprocess_data.py
+python run_all.py
+python generate_charts.py
+```
+
+These scripts:
+1. `preprocess_data.py` prepares the data and saves `shoppers_preprocessed.npz`.
+2. `run_all.py` trains all five models and saves the results in `results/`.
+3. `generate_charts.py` creates all figures used in the blog post and saves them in `blog_figures/`.
+
+**Runtime:**
+- `run_all.py`: A few minutes.
+- `generate_charts.py`: Around seven minutes, mostly due to the transformer model.
+
+Results are reproducible with the same random seed and package versions.
+
+### Useful Commands
+
+| Command | Purpose |
+| --- | --- |
+| `python run_all.py --seeds 42 1 7 2024` | Runs each model with multiple seeds and reports the average and variation. |
+| `python run_all.py --drop-page-values` | Runs the models without the `PageValues` feature. |
+| `python run_all.py --models xgb transformer` | Runs only the selected models. |
+| `python generate_charts.py --reuse` | Creates figures using saved results without training again. |
+| `python generate_charts.py --skip-ablation` | Skips the feature removal experiment. |
+
+## Figures
+
+All figures from the blog post are saved in `blog_figures/`. They are generated directly by `generate_charts.py`. No figures or values are manually edited.
+
+| Figure | Function | Description |
+| --- | --- | --- |
+| `roc_curves.png` | `figure_roc()` | Compares ROC curves for all five models. |
+| `pr_curves.png` | `figure_pr()` | Compares precision-recall curves. |
+| `confusion_matrices.png` | `figure_confusion()` | Shows correct and incorrect predictions for each model. |
+| `xgb_feature_importance.png` | `figure_importance()` | Shows the 10 most important features in XGBoost. |
+| `pagevalues_ablation.png` | `figure_ablation()` | Compares model performance with and without `PageValues`. |
+
+All model scores are calculated in `compute_scores()` and saved in `blog_figures/_scores_cache.npz`.
+
+Using `--reuse` allows you to create the figures again without training the models.
+
+## Project Files
+
+| File | Description |
+| --- | --- |
+| `preprocess_data.py` | Cleans and prepares the data, splits it into training, validation, and test sets, and saves the processed data. |
+| `run_all.py` | Trains all five models using the same setup and creates the results table. |
+| `generate_charts.py` | Creates all figures used in the blog post. |
+| `train_log_regr.py` | Trains logistic regression and shows its feature coefficients. |
+| `train_gbdt.py` | Trains XGBoost and shows feature importance. |
+| `train_mlp.py` | Trains the MLP model. |
+| `train_transformer.py` | Trains the FT-Transformer and examines its attention weights. |
+| `train_autoencoder.py` | Trains the autoencoder and checks its reconstruction errors. |
+
+The five `train_*.py` files can each run on their own and print a classification report.
+
+We used these scripts while developing the models. For the final results, use `run_all.py`. It runs all five models under the same conditions.
+
+## Method
+
+Here are the main steps used in the project:
+
+- **Data splitting:** The data is split into 70% training, 15% validation, and 15% test data.
+- **Data preparation:** Numerical features are scaled and categorical features are encoded. These steps are fitted only on the training data to avoid data leakage.
+- **Duplicate removal:** We remove 125 duplicate rows before splitting the data.
+- **Class imbalance:** Since purchases are less common, the models give more weight to purchase examples (about 5.4 times more).
+- **Main metric:** We use PR-AUC to measure model performance. Accuracy alone is misleading because always predicting "no purchase" would already give 84% accuracy. The baseline PR-AUC is 0.156.
+- **Threshold selection:** We choose the prediction threshold using validation data, never test data.
+- **Final evaluation:** We use the test set only for the final model evaluation.
+
+## Results
+
+The table below shows the test results using random seed 42. These results are generated by `python run_all.py` and saved in `results/results_table.md`.
+
+| Model | ROC-AUC | PR-AUC | Cut-off | Precision (buy) | Recall (buy) | F1 (buy) |
+| --- | --- | --- | --- | --- | --- | --- |
+| XGBoost (GBDT) | 0.9387 | 0.7653 | 0.72 | 0.673 | 0.741 | 0.705 |
+| FT-Transformer | 0.9340 | 0.7494 | 0.79 | 0.677 | 0.696 | 0.686 |
+| MLP (64 → 32) | 0.9256 | 0.7227 | 0.80 | 0.673 | 0.699 | 0.686 |
+| Logistic Regression | 0.9103 | 0.6722 | 0.55 | 0.595 | 0.734 | 0.657 |
+| Autoencoder (unsupervised) | 0.6734 | 0.3000 | 0.0343 | 0.256 | 0.556 | 0.351 |
+
+### PageValues Experiment
+
+We also tested what happens when we remove the `PageValues` feature.
+
+Run the experiment with:
+
+```bash
+python run_all.py --drop-page-values
+```
+
+Results:
+
+| Model | PR-AUC (all features) | PR-AUC (without PageValues) | Change |
+| --- | --- | --- | --- |
+| XGBoost (GBDT) | 0.7653 | 0.3528 | -54% |
+| FT-Transformer | 0.7494 | 0.3461 | -54% |
+| MLP (64 → 32) | 0.7227 | 0.3569 | -51% |
+| Logistic Regression | 0.6722 | 0.3283 | -51% |
+
+Removing `PageValues` reduces performance by about half for every model. The difference between the models also becomes much smaller.
+
+This suggests that much of the models' performance comes from the `PageValues` feature rather than differences between their architectures.
+
+## Limitations
+
+There are a few things to keep in mind when reading the results:
+
+- **Only one random seed:** All reported results use seed 42. We have not tested how much the results change with different seeds. The `--seeds` option can be used for this. The small performance difference between the transformer and MLP may be due to random variation.
+- **MLP threshold:** The MLP's best threshold is 0.80, which is the highest value allowed in our search. A better threshold may exist above 0.80.
+- **Package versions:** Results may change slightly with different versions of PyTorch, XGBoost, or other packages. Use the versions in `requirements.txt` for the closest match.
+- **PageValues:** This feature is based on Google Analytics data related to pages viewed before a purchase. It may already contain information closely linked to the purchase outcome. Therefore, results without this feature give a better idea of how well the models predict purchases from browsing behaviour alone.
+
+## Environment
+
+- Python 3.11 or newer.
+- Package versions are listed in `requirements.txt`.
+- No GPU is required. The scripts use CUDA automatically if a compatible GPU is available.

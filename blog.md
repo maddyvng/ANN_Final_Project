@@ -1,9 +1,15 @@
 # Online Shopper Purchase Prediction
 
 ## Introduction and Problem Statement
-Clearly state the purpose and objectives of the project.
-Provide context and background information on the topic.
-Explain the problem or research question the project aims to address.
+Online shopping accounts for a large share of modern commerce, yet the overwhelming majority of e-commerce sessions end without a purchase. Users browse product pages, compare options, hesitate, and leave. For e-commerce businesses, understanding what distinguishes a casual browser from a high-intent buyer is an important operational challenge: if a model can predict purchase likelihood from real-time browsing patterns, companies can tailor marketing strategies, personalize recommendations, and improve the shopping experience for targeted users, such as adding live chat prompts or incentives to checkout to encourage customers to make a purchase.
+
+Building on previous e-commerce clickstream research by Sakar et al. (2019), this project investigates whether session-level browsing activity and metadata can accurately predict online purchasing decisions. We address two main research questions:
+
+Behavioral Predictability: Which browsing metrics and session attributes correlate most strongly with completed online purchases?
+
+Model Paradigm Comparison: How accurately do neural networks (supervised MLPs, unsupervised Autoencoders, and Tabular Transformers) predict online purchasing behavior compared to traditional machine learning algorithms (Logistic Regression and Gradient Boosted Decision Trees) on imbalanced tabular data?
+
+Our working hypothesis is that neural networks can capture complex, non-linear behavioral patterns and outperform linear baseline ML models. At the same time, because structured tabular data is well-suited to tree-based models, we compare our neural architectures against XGBoost alongside Logistic Regression as a benchmark to test whether deep learning provides a measurable advantage over traditional ML techniques.
 
 ## Methodology & Data
 

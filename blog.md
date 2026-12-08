@@ -390,7 +390,6 @@ This project investigated whether neural networks outperform traditional machine
 
 ## References
 
-References
 Alammar, J. (2018, June 27). The illustrated Transformer [Blog post]. https://jalammar.github.io/illustrated-transformer/
 
 Gorishniy, Y., Rubachev, I., Khrulkov, V., & Babenko, A. (2021). Revisiting deep learning models for tabular data. Advances in Neural Information Processing Systems, 34, 18932–18943. https://arxiv.org/abs/2106.11959

@@ -387,3 +387,18 @@ This project investigated whether neural networks outperform traditional machine
 1. **Gradient Boosted Decision Trees remain the strongest practical choice:** XGBoost achieved the highest PR-AUC (`0.765`) and ROC-AUC (`0.939`) while training roughly ten times faster than the FT-Transformer. On structured tabular clickstream data of this scale, tree ensembles provide the best balance of predictive accuracy, interpretability, and computational efficiency.
 2. **Feature representation matters for tabular neural networks:** Among neural architectures, the FT-Transformer (`0.749` PR-AUC) outperformed the one-hot encoded MLP (`0.723` PR-AUC), demonstrating that learned categorical embeddings and self-attention capture cross-feature relationships more effectively than sparse binary encodings—even though the added complexity did not surpass XGBoost.
 3. **Supervised labels and historical page-value signals drive real-world performance:** Unsupervised anomaly detection via an Autoencoder (`0.300` PR-AUC) proved inadequate because buyers and non-buyers share overlapping browsing patterns. Meanwhile, our ablation study (that tested when we drop one feature, PageValues, and retrain everything from scratch to see how much the models depend on it) showed that `PageValues` accounts for roughly half of every supervised model's PR-AUC (`~0.75` down to `~0.35`), underscoring that while clickstream models can effectively target high-intent shoppers in production, much of their predictive power relies on historical page-conversion metrics rather than raw session duration alone.
+
+## References
+
+References
+Alammar, J. (2018, June 27). The illustrated Transformer [Blog post]. https://jalammar.github.io/illustrated-transformer/
+
+Gorishniy, Y., Rubachev, I., Khrulkov, V., & Babenko, A. (2021). Revisiting deep learning models for tabular data. Advances in Neural Information Processing Systems, 34, 18932–18943. https://arxiv.org/abs/2106.11959
+
+Grinsztajn, L., Oyallon, E., & Varoquaux, G. (2022). Why do tree-based models still outperform deep learning on typical tabular data? Advances in Neural Information Processing Systems, 35, 507–520. https://arxiv.org/abs/2207.08815
+
+Sakar, C. O., & Kastro, Y. (2018). Online Shoppers Purchasing Intention Dataset [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5F88Q
+
+Sakar, C. O., Polat, S. O., Katircioglu, M., & Kastro, Y. (2019). Real-time prediction of online shoppers’ purchasing intention using multilayer perceptron and LSTM recurrent neural networks. Neural Computing and Applications, 31(10), 6893–6908. https://doi.org/10.1007/s00521-018-3523-0
+
+Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones, L., Gomez, A. N., Kaiser, Ł., & Polosukhin, I. (2017). Attention is all you need. Advances in Neural Information Processing Systems, 30, 5998–6008. https://arxiv.org/abs/1706.03762
